@@ -122,6 +122,8 @@ export class SettingsRoutes extends BaseRouteHandler {
       'CLAUDE_MEM_CONTEXT_SHOW_LAST_SUMMARY',
       'CLAUDE_MEM_CONTEXT_SHOW_LAST_MESSAGE',
       'CLAUDE_MEM_FOLDER_CLAUDEMD_ENABLED',
+      // Deduplication
+      'CLAUDE_MEM_DEDUP_SIMILARITY_THRESHOLD',
     ];
 
     for (const key of settingKeys) {
@@ -261,6 +263,14 @@ export class SettingsRoutes extends BaseRouteHandler {
       const port = parseInt(settings.CLAUDE_MEM_WORKER_PORT, 10);
       if (isNaN(port) || port < 1024 || port > 65535) {
         return { valid: false, error: 'CLAUDE_MEM_WORKER_PORT must be between 1024 and 65535' };
+      }
+    }
+
+    // Validate CLAUDE_MEM_DEDUP_SIMILARITY_THRESHOLD (0.0-1.0)
+    if (settings.CLAUDE_MEM_DEDUP_SIMILARITY_THRESHOLD !== undefined) {
+      const threshold = Number(settings.CLAUDE_MEM_DEDUP_SIMILARITY_THRESHOLD);
+      if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1) {
+        return { valid: false, error: 'CLAUDE_MEM_DEDUP_SIMILARITY_THRESHOLD must be a number between 0.0 and 1.0' };
       }
     }
 

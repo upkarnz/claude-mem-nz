@@ -4,7 +4,16 @@
  */
 
 import { logger } from '../utils/logger.js';
+import { similarity } from '../utils/string-similarity.js';
 import { ModeManager } from '../services/domain/ModeManager.js';
+import { SettingsDefaultsManager } from '../shared/SettingsDefaultsManager.js';
+
+/** Get the dedup similarity threshold from settings (0.0–1.0). */
+function getDedupThreshold(): number {
+  const val = Number(SettingsDefaultsManager.get('CLAUDE_MEM_DEDUP_SIMILARITY_THRESHOLD'));
+  if (!Number.isFinite(val)) return 0.95;
+  return Math.min(1, Math.max(0, val));
+}
 
 export interface ParsedObservation {
   type: string;
@@ -93,6 +102,39 @@ export function parseObservations(text: string, correlationId?: string): ParsedO
       files_read,
       files_modified
     });
+  }
+
+  // Deduplicate observations: skip entries with highly similar title AND narrative.
+  // LLMs (especially Gemini) sometimes repeat identical or near-identical observation
+  // blocks in a single response. Catching duplicates here prevents them from reaching
+  // storage, Chroma sync, and SSE broadcast.
+  //
+  // Note: uses fuzzy matching on BOTH title and narrative (titleSim >= threshold AND
+  // narrativeSim >= threshold), unlike storage-level dedup in findDuplicateObservation()
+  // which requires exact title match + fuzzy narrative. Parser handles within-response
+  // duplicates; storage handles cross-request duplicates (concurrent agents, retries).
+  if (observations.length > 1) {
+    const deduped: ParsedObservation[] = [];
+    const threshold = getDedupThreshold();
+    for (const obs of observations) {
+      const isDuplicate = deduped.some(existing => {
+        if (!existing.title || !obs.title || !existing.narrative || !obs.narrative) {
+          return false;
+        }
+        const titleSim = similarity(existing.title, obs.title);
+        const narrativeSim = similarity(existing.narrative, obs.narrative);
+        return titleSim >= threshold && narrativeSim >= threshold;
+      });
+      if (isDuplicate) {
+        logger.debug('PARSER', `Skipped duplicate observation in response | title="${obs.title}"`, { correlationId });
+      } else {
+        deduped.push(obs);
+      }
+    }
+    if (deduped.length < observations.length) {
+      logger.info('PARSER', `Deduped ${observations.length - deduped.length} duplicate observation(s) from response`, { correlationId, original: observations.length, deduped: deduped.length });
+    }
+    return deduped;
   }
 
   return observations;
