@@ -111,3 +111,38 @@ export function getObservationsForSession(
 
   return stmt.all(memorySessionId) as ObservationSessionRow[];
 }
+
+/**
+ * Get observations associated with a given file path, scoped to specific projects.
+ * Matches on the full file path (not just basename) to avoid cross-project collisions.
+ */
+export function getObservationsByFilePath(
+  db: Database,
+  filePath: string,
+  options?: { projects?: string[]; limit?: number }
+): ObservationRecord[] {
+  const likePattern = `%${filePath}%`;
+  const limit = options?.limit ?? 30;
+  const params: any[] = [likePattern, likePattern];
+
+  let projectClause = '';
+  if (options?.projects?.length) {
+    const placeholders = options.projects.map(() => '?').join(',');
+    projectClause = `AND project IN (${placeholders})`;
+    params.push(...options.projects);
+  }
+
+  const stmt = db.prepare(`
+    SELECT *
+    FROM observations
+    WHERE (
+      EXISTS (SELECT 1 FROM json_each(files_read) WHERE value LIKE ?)
+      OR EXISTS (SELECT 1 FROM json_each(files_modified) WHERE value LIKE ?)
+    )
+    ${projectClause}
+    ORDER BY created_at_epoch DESC
+    LIMIT ${limit}
+  `);
+
+  return stmt.all(...params) as ObservationRecord[];
+}
